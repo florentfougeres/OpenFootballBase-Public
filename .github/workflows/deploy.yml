@@ -1,0 +1,115 @@
+name: Deploy site
+
+# Ce dépôt est public et ne contient pas de code : il publie le site OpenFootballBase sur GitHub Pages.
+# Le code du site (OpenFootballBase) et le dépôt de données (OpenFootballBase-Data) sont privés ; ce workflow les lit avec un jeton en lecture seule.
+#   - il construit le site avec les données de la release demandée (ou la dernière) ;
+#   - il le publie sur GitHub Pages ;
+#   - il publie ces mêmes données dans une release de CE dépôt (la seule release gardée : la dernière), téléchargeable par tout le monde.
+# Il est lancé par un workflow des dépôts privés (workflow_dispatch) : après une release de données, ou après un push du code du site.
+#
+# Secret attendu : SOURCE_TOKEN, jeton « fine-grained » en lecture seule (Contents : read) sur OpenFootballBase et OpenFootballBase-Data.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release de données (data-X.Y.Z) ; vide = la dernière"
+        required: false
+        type: string
+
+permissions:
+  contents: write     # publier la release de données de ce dépôt
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  SITE_REPO: florentfougeres/OpenFootballBase
+  DATA_REPO: florentfougeres/OpenFootballBase-Data
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check the secret
+        env:
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: test -n "$SOURCE_TOKEN" || { echo "::error::secret SOURCE_TOKEN absent ou expiré"; exit 1; }
+
+      - name: Get the site code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: ${{ env.SITE_REPO }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          ref: main
+          persist-credentials: false
+
+      - name: Download data from the release
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          case "$RELEASE_TAG" in ""|data-[0-9]*) ;; *) echo "tag invalide : $RELEASE_TAG"; exit 1 ;; esac
+          # Sans tag : la dernière release. On garde son tag, pour la republier ici.
+          tag="${RELEASE_TAG:-$(gh release list --repo "$DATA_REPO" --limit 1 --json tagName -q '.[0].tagName')}"
+          test -n "$tag" || { echo "aucune release de données"; exit 1; }
+          echo "DATA_TAG=$tag" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$tag" --repo "$DATA_REPO" --pattern "*-data.tar.gz" --dir "$RUNNER_TEMP/release"
+          gh release view "$tag" --repo "$DATA_REPO" --json name -q '.name' > "$RUNNER_TEMP/release/title.txt"
+          gh release view "$tag" --repo "$DATA_REPO" --json body -q '.body' > "$RUNNER_TEMP/release/notes.md"
+          archive=$(ls "$RUNNER_TEMP"/release/*-data.tar.gz)
+          if tar -tzf "$archive" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then echo "archive suspecte (chemin absolu ou « .. »)"; exit 1; fi
+          mkdir -p web/public/data
+          tar -xzf "$archive" --no-same-owner -C web/public/data
+          test -s web/public/data/manifest.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the site
+        working-directory: web
+        run: |
+          npm ci
+          npm run check
+          npm run build
+
+      # Une page par joueur et par club, pour que l'aperçu d'un lien partagé porte son nom (le « # » des adresses du site n'est pas envoyé aux robots).
+      - name: Write the share pages
+        working-directory: web
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet duckdb==2.0.0
+          "$RUNNER_TEMP/venv/bin/python" scripts/share-pages.py public/data dist
+
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        with:
+          path: web/dist
+      # Le listing des artefacts de GitHub met parfois quelques secondes à voir l'artefact qui vient d'être finalisé.
+      - name: Wait for the artifact to be listed
+        run: sleep 20
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4
+
+      # Les données de la release, ouvertes à tous. Une seule release est gardée dans ce dépôt : la dernière.
+      - name: Publish the data release and keep only the latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$DATA_TAG" >/dev/null 2>&1; then
+            echo "la release $DATA_TAG existe déjà ici"
+          else
+            gh release create "$DATA_TAG" "$RUNNER_TEMP"/release/*-data.tar.gz --target main \
+              --title "$(cat "$RUNNER_TEMP/release/title.txt")" --notes-file "$RUNNER_TEMP/release/notes.md" --latest
+          fi
+          gh release list --limit 100 --json tagName -q '.[].tagName' | grep -vx "$DATA_TAG" | while read -r old; do
+            gh release delete "$old" --cleanup-tag --yes
+          done
