@@ -103,6 +103,7 @@ jobs:
       - name: Publish the data release and keep only the latest
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}     # sans cela, gh vise le dépôt extrait plus haut (le site), pas ce dépôt
         run: |
           if gh release view "$DATA_TAG" >/dev/null 2>&1; then
             echo "la release $DATA_TAG existe déjà ici"
