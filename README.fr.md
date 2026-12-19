@@ -14,5 +14,8 @@ Le code du site et celui du pipeline de données sont dans des dépôts privés.
 ## Licences
 
 - **Code** : [MIT](LICENSE).
-- **Données** : issues en grande partie de Wikipedia, donc partagées sous **CC BY-SA 4.0** avec attribution aux contributeurs de Wikipedia.
+- **Données** : un mélange de sources ouvertes, chacune gardée sous sa propre licence.
+  - Issues en grande partie de Wikipedia : **CC BY-SA 4.0**, avec attribution aux contributeurs de Wikipedia.
+  - Résultats et détails de matchs lus dans le projet [OpenFootball](https://github.com/openfootball) : **CC0** (domaine public).
+  - Détails des matchs allemands (date, heure de coup d'envoi, stade, affluence, buteurs) complétés depuis [OpenLigaDB](https://www.openligadb.de/) : **ODbL 1.0**, avec attribution aux contributeurs d'OpenLigaDB et partage à l'identique. Les matchs concernés portent `detail_source = openligadb` dans la table `match` ; ces lignes sont partagées sous [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 - **Logos et photos** : images de Wikimedia, et les logos ne sont souvent pas libres : ils sont affichés à titre d'illustration et ne font pas partie de la licence des données.
